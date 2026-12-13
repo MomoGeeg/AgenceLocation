@@ -19,7 +19,7 @@ const attempts = new Map();
 function readData() {
   if (!existsSync(dataPath)) return {
     account:null, revision:0,
-    state:{settings:{agency:'Holding Group',contact:'',address:'',currency:'EUR',demo:false},
+    state:{settings:{agency:'Holding Group',contact:'',address:'',currency:'XOF',demo:false},
       owners:[],properties:[],tenants:[],leases:[],payments:[],adjustments:[],receipts:[]}
   };
   const data = JSON.parse(readFileSync(dataPath, 'utf8'));
