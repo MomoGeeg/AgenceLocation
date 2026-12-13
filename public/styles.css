@@ -17,3 +17,57 @@ dialog{width:min(570px,calc(100% - 22px));max-height:calc(100% - 24px);border:1p
   .detail-stats .stat:last-child{grid-column:1/-1}
   .row-link{display:inline-flex;min-height:38px;align-items:center}
 }
+
+.dashboard-stats .stat{border-color:var(--stat-border);background:var(--stat-bg);border-top:3px solid var(--stat-edge);min-height:102px}
+.dashboard-stats .stat span,.dashboard-stats .stat small{color:var(--stat-ink)}
+.dashboard-stats .stat strong{color:var(--stat-ink);font-variant-numeric:tabular-nums}
+.stat-expected{--stat-bg:#eaf1fa;--stat-border:#d7e4f3;--stat-edge:#6395c5;--stat-ink:#254667}
+.stat-received{--stat-bg:#e7f3e9;--stat-border:#d6e8da;--stat-edge:#5c9c76;--stat-ink:#24503a}
+.stat-balance{--stat-bg:#faf0dd;--stat-border:#f0e3c7;--stat-edge:#c28a3c;--stat-ink:#664916}
+.stat-occupancy{--stat-bg:#f0edf8;--stat-border:#e4def2;--stat-edge:#9b87c3;--stat-ink:#4e3f70}
+.view-more{display:inline-grid;place-items:center;min-width:42px;min-height:42px;border:1px solid #d7e6da;border-radius:11px;background:#edf4ec;color:#205b45;text-decoration:none;font-size:22px;line-height:1}
+.view-more:hover{background:#dcebdc}
+.receipt{font-size:13px;color:#182a23;overflow-wrap:anywhere}
+.receipt-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:13px;border-bottom:2px solid #245642}
+.receipt-header .receipt-logo{width:min(185px,100%);margin:0}
+.receipt-reference{display:grid;text-align:right;gap:2px;font-size:12px;flex-shrink:0}
+.receipt-reference span{color:#53665c}
+.receipt-demo{font-size:10px;font-weight:700;color:#765219;letter-spacing:.06em}
+.receipt-title{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:17px 0}
+.receipt-title h1{margin:0;font-size:26px}
+.receipt-title p{margin:3px 0 0;color:#205b45;font-weight:650}
+.receipt-parties{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.receipt-parties section{border:1px solid #d5e3da;border-radius:9px;padding:10px 12px;background:#f8faf7}
+.receipt-parties h2,.receipt-property h2{margin:0 0 3px;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:#52685c}
+.receipt-parties span,.receipt-property span{display:block;color:#465b50}
+.receipt-property{margin:14px 0 11px}
+.receipt .receipt-amounts{grid-template-columns:minmax(0,1fr) auto;gap:0;border:0;margin:12px 0;padding:0}
+.receipt-amounts dt,.receipt-amounts dd{border-bottom:1px solid #e3ebe4;padding:7px 8px}
+.receipt-amounts dd{font-variant-numeric:tabular-nums}
+.receipt-amounts .receipt-total{background:#e9f3e9;color:#214d37;font-weight:750;border:0;font-size:14px}
+.receipt-amounts dt.receipt-total{border-radius:6px 0 0 6px}
+.receipt-amounts dd.receipt-total{border-radius:0 6px 6px 0}
+.receipt p.receipt-declaration{margin:16px 0;line-height:1.54}
+.receipt-signature{display:flex;justify-content:flex-end;margin-top:18px;break-inside:avoid}
+.receipt-signature>div{width:min(185px,100%)}
+.receipt-signature-space{min-height:52px;border-bottom:1px solid #a8bbad}
+.receipt-signature span{display:block;margin-top:4px;color:#53665c;font-size:11px}
+@media(max-width:390px) {
+  .receipt-header .receipt-logo{width:min(120px,100%)}
+  .receipt-reference{font-size:10px}
+  .receipt-title h1{font-size:22px}
+  .receipt-parties section{padding:8px}
+}
+@media print {
+  @page{size:A4;margin:17mm}
+  .receipt{max-width:176mm;margin:0 auto;font-size:11pt;line-height:1.48;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  .receipt-header{padding-bottom:6mm}
+  .receipt-title{margin:8mm 0 6mm}
+  .receipt-title h1{font-size:23pt}
+  .receipt-parties section{padding:4mm}
+  .receipt-property{margin:6mm 0 4mm}
+  .receipt .receipt-amounts,.receipt p.receipt-declaration{margin:5mm 0}
+  .receipt-amounts dt,.receipt-amounts dd{padding:3mm}
+  .receipt-signature{margin-top:9mm}
+  .receipt-signature-space{min-height:25mm}
+}

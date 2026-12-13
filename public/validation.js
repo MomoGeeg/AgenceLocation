@@ -36,7 +36,8 @@ function validateState(state) {
   const tenants = map('tenants',contact);
   const properties = map('properties',p => str(p.name,100,1) && str(p.address,200,1) && owners.has(p.owner));
   const leases = map('leases',l => properties.has(l.property) && tenants.has(l.tenant) && date(l.start) &&
-    (l.end === '' || (date(l.end) && l.end >= l.start)) && amount(l.rent) && amount(l.charges) && integer(l.dueDay,1,31));
+    (l.end === '' || (date(l.end) && l.end >= l.start)) && amount(l.rent) && amount(l.charges) &&
+    (l.chargeType === undefined || str(l.chargeType,80)) && integer(l.dueDay,1,31));
   const previous = new Map();
   const sorted = [...leases.values()].sort((a,b) => a.start.localeCompare(b.start));
   for (const l of sorted) {
@@ -62,7 +63,7 @@ function validateState(state) {
   }
   const receiptPeriods = new Set();
   const references = new Set();
-  for (const r of map('receipts',r => period(r) && date(r.issued) && date(r.from) && date(r.to) && r.from <= r.to &&
+  for (const r of map('receipts',r => period(r) && date(r.issued) && (r.paidOn === undefined || date(r.paidOn)) && date(r.from) && date(r.to) && r.from <= r.to &&
     r.from.slice(0,7) === r.month && r.to.slice(0,7) === r.month && currency(r.currency) &&
     amount(r.rent) && amount(r.charges) && str(r.reference,60,1) && str(r.agency,100,1) &&
     str(r.agencyAddress,200) && str(r.contact,120) && str(r.propertyName,100,1) &&

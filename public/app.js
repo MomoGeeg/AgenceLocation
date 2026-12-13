@@ -6,7 +6,7 @@ const toast = document.querySelector('#toast');
 const printArea = document.querySelector('#print-area');
 const hostedDemo = location.protocol !== 'file:' && new URLSearchParams(location.search).get('demo') === '1';
 const localMode = location.protocol === 'file:' || hostedDemo;
-const localKey = hostedDemo ? 'regie-demo-vercel-v1' : 'regie-mvp-v1';
+const localKey = hostedDemo ? 'regie-demo-vercel-v2' : 'regie-mvp-v1';
 const pages = {
   accueil: ['Vue d’ensemble', '◫'], biens: ['Biens', '⌂'], bailleurs: ['Bailleurs', '♙'],
   locataires: ['Locataires', '♙'], baux: ['Baux', '▤'], loyers: ['Loyers', '◉'],
@@ -25,7 +25,12 @@ const today = () => {
 const currentMonth = () => today().slice(0, 7);
 const dateLabel = date => date ? new Intl.DateTimeFormat('fr-FR', {dateStyle:'medium', timeZone:'UTC'}).format(new Date(date + 'T00:00:00Z')) : '—';
 const monthLabel = month => new Intl.DateTimeFormat('fr-FR', {month:'long', year:'numeric', timeZone:'UTC'}).format(new Date(month + '-01T00:00:00Z'));
-const money = (sum, currency = state.settings.currency) => new Intl.NumberFormat('fr-FR', {style:'currency', currency}).format(sum / 100);
+const cfaCurrencies = ['XOF','XAF'];
+const money = (sum, currency = state.settings.currency) => cfaCurrencies.includes(currency) ?
+  new Intl.NumberFormat('fr-FR', {maximumFractionDigits:0}).format(sum / 100) + ' FCFA' :
+  new Intl.NumberFormat('fr-FR', {style:'currency', currency}).format(sum / 100);
+const currencyLabel = currency => cfaCurrencies.includes(currency) ? 'Franc CFA (' + currency + ')' : currency;
+const currencyUnit = () => cfaCurrencies.includes(state.settings.currency) ? 'FCFA' : state.settings.currency;
 const amountStep = () => ['XOF', 'XAF'].includes(state.settings.currency) ? '1' : '0.01';
 const cents = val => Math.round(Number(val) * 100);
 const norm = val => String(val ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
@@ -35,7 +40,7 @@ const small = val => val ? '<small>' + esc(val) + '</small>' : '';
 const tag = (label, kind = '') => '<span class="tag ' + kind + '">' + esc(label) + '</span>';
 const empty = (title, hint = '') => '<div class="empty"><strong>' + esc(title) + '</strong>' + esc(hint) + '</div>';
 const initial = () => ({
-  settings:{agency:'Holding Group', contact:'', address:'', currency:'EUR', demo:false},
+  settings:{agency:'Holding Group', contact:'', address:'', currency:'XOF', demo:false},
   ...Object.fromEntries(collections.map(key => [key, []]))
 });
 
@@ -48,6 +53,7 @@ let rentDetailId = '';
 let selectedMonth = currentMonth();
 let query = '';
 let selectedStatus = '';
+let listFilter = '';
 let timer;
 
 class ApiError extends Error {
@@ -157,11 +163,12 @@ function rentFor(lease, month) {
   const payments = state.payments.filter(item => item.lease === lease.id && item.month === month);
   const rent = adjustment?.rent ?? lease.rent;
   const charges = adjustment?.charges ?? lease.charges;
+  const chargeType = lease.chargeType ?? '';
   const expected = rent + charges;
   const paid = payments.reduce((sum, item) => sum + item.amount, 0);
   const due = month + '-' + String(Math.min(lease.dueDay, periodEnd)).padStart(2, '0');
   const status = paid >= expected ? 'paid' : paid > 0 ? 'partial' : due < today() ? 'late' : 'open';
-  return {lease, month, rent, charges, expected, paid, due, status, payments};
+  return {lease, month, rent, charges, chargeType, expected, paid, due, status, payments};
 }
 
 function rentRows(month) {
@@ -192,66 +199,88 @@ function dashboard() {
   const paid = rows.reduce((sum, row) => sum + row.paid, 0);
   const occupied = new Set(state.leases.filter(l => inLease(l, today())).map(l => l.property)).size;
   const stats = [
-    ['Loyers attendus', money(expected), monthLabel(selectedMonth)],
-    ['Loyers encaissés', money(paid), expected ? Math.round(100 * paid / expected) + ' % du montant attendu' : monthLabel(selectedMonth)],
-    ['Reste à encaisser', money(expected - paid), rows.filter(r => r.paid < r.expected).length + ' échéance(s) ouverte(s)'],
-    ['Biens occupés', occupied + ' / ' + state.properties.length, 'Aujourd’hui']
+    ['Loyers attendus', money(expected), monthLabel(selectedMonth), 'expected'],
+    ['Loyers encaissés', money(paid), expected ? Math.round(100 * paid / expected) + ' % du montant attendu' : monthLabel(selectedMonth), 'received'],
+    ['Reste à encaisser', money(expected - paid), rows.filter(r => r.paid < r.expected).length + ' échéance(s) ouverte(s)', 'balance'],
+    ['Biens occupés', occupied + ' / ' + state.properties.length, 'Aujourd’hui', 'occupancy']
   ];
   return header('Vue d’ensemble', 'Pilotage de votre agence de location', button('+ Nouveau bail','edit','leases','primary')) +
     (!state.leases.length ? '<section class="hero"><h2>Votre portefeuille locatif</h2><p>Ajoutez un bailleur, un bien et un locataire pour créer votre premier bail.</p><div class="actions">' +
       button('+ Ajouter un bailleur','edit','owners','primary') + button('Voir les étapes','steps','','secondary') +
       (!collections.some(key => state[key].length) ? button('Explorer la démo','demo','','secondary') : '') + '</div></section>' : '') +
     '<div class="bar">' + monthControl() + (state.settings.demo ? tag('Données de démonstration') : '') + '</div>' +
-    '<section class="stats" aria-label="Indicateurs">' + stats.map(s => '<article class="stat"><span>' + esc(s[0]) + '</span><strong>' + esc(s[1]) + '</strong><small>' + esc(s[2]) + '</small></article>').join('') + '</section>' +
+    '<section class="stats dashboard-stats" aria-label="Indicateurs">' + stats.map(([label,value,hint,kind]) =>
+      '<article class="stat stat-' + kind + '"><span>' + esc(label) + '</span><strong>' + esc(value) +
+      '</strong><small>' + esc(hint) + '</small></article>').join('') + '</section>' +
     '<section class="panel"><div class="panel-head"><div><h2>Échéances du mois</h2><p>' + esc(monthLabel(selectedMonth)) +
-    '</p></div><a href="#loyers">Voir les loyers →</a></div>' + rentTable(rows.slice(0,6), true) + '</section>';
+    '</p></div><a class="view-more" href="#loyers" aria-label="Voir tous les loyers" title="Voir tous les loyers"><span aria-hidden="true">→</span></a></div>' +
+    rentTable(rows.slice(0,6), true) + '</section>';
 }
 
 const config = {
   owners:{heading:'Bailleurs', sub:'Vos contacts propriétaires', singular:'bailleur', create:'Nouveau bailleur',
-    headers:['Nom','Contact','Biens','Actions']},
+    headers:['Nom','Contact','Biens','Actions'], filters:[['','Tous les bailleurs'],['assigned','Avec bien confié'],['empty','Sans bien']]},
   properties:{heading:'Biens', sub:'Les logements confiés à votre agence', singular:'bien', create:'Nouveau bien',
-    headers:['Bien','Bailleur','Occupation','Actions']},
+    headers:['Bien','Bailleur','Occupation','Actions'], filters:[['','Toute occupation'],['occupied','Occupés'],['available','Libres']]},
   tenants:{heading:'Locataires', sub:'Les coordonnées et dossiers de vos locataires', singular:'locataire', create:'Nouveau locataire',
-    headers:['Nom','Contact','Baux','Actions']},
+    headers:['Nom','Contact','Baux','Actions'], filters:[['','Tous les locataires'],['current','Bail en cours'],['upcoming','Bail à venir'],['past','Ancien bail'],['empty','Sans bail']]},
   leases:{heading:'Baux', sub:'Les périodes de location et les conditions de paiement', singular:'bail', create:'Nouveau bail',
-    headers:['Bien et locataire','Période','Loyer et charges','Statut','Actions']}
+    headers:['Bien et locataire','Période','Loyer et charges','Statut','Actions'], filters:[['','Tous les statuts'],['current','En cours'],['upcoming','À venir'],['past','Terminés']]}
 };
 const pageCollection = {bailleurs:'owners', biens:'properties', locataires:'tenants', baux:'leases'};
+const leaseStatus = (lease,date) => inLease(lease,date) ? 'current' : lease.start > date ? 'upcoming' : 'past';
 
 function listRows(key) {
   const search = norm(query.trim());
+  const date = today();
+  const leaseLabels = {current:'En cours',upcoming:'À venir',past:'Terminé'};
   return state[key].map(item => {
     const action = buttons(button('Modifier','edit',key + '/' + item.id), button('Supprimer','delete',key + '/' + item.id));
     if (key === 'properties') {
       const owner = byId('owners', item.owner)?.name;
-      const occupied = state.leases.some(l => l.property === item.id && inLease(l, today()));
-      return [[item.name, item.address, owner], ['<strong>' + esc(item.name) + '</strong>' + small(item.address),
+      const occupied = state.leases.some(l => l.property === item.id && inLease(l,date));
+      return [[item.name, item.address, owner], [occupied ? 'occupied' : 'available'], ['<strong>' + esc(item.name) + '</strong>' + small(item.address),
         esc(owner), occupied ? tag('Occupé','paid') : tag('Libre'), action]];
     }
     if (key === 'leases') {
       const property = byId('properties', item.property)?.name;
       const tenant = byId('tenants', item.tenant)?.name;
-      const status = inLease(item,today()) ? tag('En cours','paid') : item.start > today() ? tag('À venir') : tag('Terminé');
-      return [[property, tenant, item.start, item.end], ['<strong>' + esc(property) + '</strong>' + small(tenant),
+      const status = leaseStatus(item,date);
+      return [[property, tenant, item.start, item.end], [status], ['<strong>' + esc(property) + '</strong>' + small(tenant),
         dateLabel(item.start) + (item.end ? small('au ' + dateLabel(item.end)) : small('Durée ouverte')),
-        '<span class="num">' + money(item.rent + item.charges) + '</span>', status, action]];
+        '<span class="num">' + money(item.rent + item.charges) + '</span>' + small(item.chargeType), tag(leaseLabels[status],status === 'current' ? 'paid' : ''), action]];
     }
-    const count = key === 'owners' ? state.properties.filter(p => p.owner === item.id).length : state.leases.filter(l => l.tenant === item.id).length;
-    return [[item.name, item.email, item.phone], ['<strong>' + esc(item.name) + '</strong>',
+    const linked = key === 'owners' ? state.properties.filter(p => p.owner === item.id) : state.leases.filter(l => l.tenant === item.id);
+    const count = linked.length;
+    const statuses = key === 'owners' ? [count ? 'assigned' : 'empty'] :
+      count ? linked.map(lease => leaseStatus(lease,date)) : ['empty'];
+    return [[item.name, item.email, item.phone], statuses, ['<strong>' + esc(item.name) + '</strong>',
       esc(item.email || item.phone || '—') + (item.email && item.phone ? small(item.phone) : ''), String(count), action]];
-  }).filter(([values]) => norm(values.join(' ')).includes(search)).map(([,row]) => row);
+  }).filter(([values,statuses]) => (!listFilter || statuses.includes(listFilter)) &&
+    norm(values.join(' ')).includes(search)).map(([,,row]) => row);
 }
 
 function searchBox() {
   return '<input type="search" id="filter" placeholder="Rechercher…" aria-label="Rechercher" value="' + esc(query) + '">';
 }
 
+function filterSelect(label, options) {
+  return '<select id="list-filter" aria-label="' + esc(label) + '">' + options.map(([value,text]) =>
+    '<option value="' + esc(value) + '"' + (value === listFilter ? ' selected' : '') + '>' + esc(text) + '</option>').join('') + '</select>';
+}
+
+function listTable(key) {
+  const c = config[key];
+  const filtered = query || listFilter;
+  return table(c.headers,listRows(key),filtered ? 'Aucun résultat' : 'Aucun ' + c.singular,
+    filtered ? '' : 'Ajoutez une première fiche pour commencer.');
+}
+
 function listPage(key) {
   const c = config[key];
   return header(c.heading, c.sub, button('+ ' + c.create, 'edit', key, 'primary')) +
-    '<div class="bar">' + searchBox() + '</div><section class="panel" id="filtered">' +
-    table(c.headers, listRows(key), query ? 'Aucun résultat' : 'Aucun ' + c.singular, query ? '' : 'Ajoutez une première fiche pour commencer.') + '</section>';
+    '<div class="bar">' + searchBox() + filterSelect('Filtrer les ' + c.heading.toLowerCase(),c.filters) +
+    '</div><section class="panel" id="filtered">' + listTable(key) + '</section>';
 }
 
 function filteredRents() {
@@ -273,16 +302,20 @@ function rents() {
 }
 
 function receiptRows() {
-  const rows = [...state.receipts].reverse().filter(r => norm([r.tenantName,r.propertyName,r.reference,r.month].join(' ')).includes(norm(query.trim())));
+  const rows = [...state.receipts].reverse().filter(r => (!listFilter || r.month === listFilter) &&
+    norm([r.tenantName,r.propertyName,r.reference,r.month].join(' ')).includes(norm(query.trim())));
+  const filtered = query || listFilter;
   return table(['Référence et locataire','Période','Émise le','Montant','Actions'], rows.map(r => [
     '<strong>' + esc(r.reference) + '</strong>' + small(r.tenantName), esc(monthLabel(r.month)), dateLabel(r.issued),
     '<span class="num">' + money(r.rent + r.charges, r.currency) + '</span>', button('Ouvrir','open-receipt',r.id)
-  ]), query ? 'Aucun résultat' : 'Aucune quittance émise', query ? '' : 'Depuis les loyers, choisissez une échéance réglée pour créer sa quittance.');
+  ]), filtered ? 'Aucun résultat' : 'Aucune quittance émise', filtered ? '' : 'Depuis les loyers, choisissez une échéance réglée pour créer sa quittance.');
 }
 
 function receipts() {
+  const months = [...new Set(state.receipts.map(r => r.month))].sort().reverse();
   return header('Quittances', 'Retrouvez les quittances émises et imprimez-les') +
-    '<div class="bar">' + searchBox() + '<a href="#loyers">Aller aux loyers →</a></div><section class="panel" id="filtered">' + receiptRows() + '</section>';
+    '<div class="bar">' + searchBox() + filterSelect('Filtrer les quittances par période',[['','Toutes les périodes'],...months.map(m => [m,monthLabel(m)])]) +
+    '<a href="#loyers">Aller aux loyers →</a></div><section class="panel" id="filtered">' + receiptRows() + '</section>';
 }
 
 function input(name, label, value = '', options = {}) {
@@ -304,7 +337,7 @@ function preferences() {
     input('agency','Nom de l’agence',s.agency,{full:true, attrs:'maxlength="100"'}) +
     input('address','Adresse de l’agence',s.address,{required:false,full:true,attrs:'maxlength="200"'}) +
     input('contact','Téléphone ou e-mail',s.contact,{required:false,attrs:'maxlength="120"'}) +
-    select('currency','Devise',currencies.map(c => [c,c]),s.currency,locked ? 'disabled title="Fixée lors du premier bail"' : '') +
+    select('currency','Devise',currencies.map(c => [c,currencyLabel(c)]),s.currency,locked ? 'disabled title="Fixée lors du premier bail"' : '') +
     '</div><p class="error" role="alert"></p><button class="primary">Enregistrer les réglages</button></form></section>' +
     '<section class="panel preferences"><h2>Données</h2><p>' + (localMode ?
       'Cette version conserve les données dans ce navigateur. Exportez une copie pour les sauvegarder ou les transférer.' :
@@ -328,7 +361,7 @@ function render() {
 function showFiltered() {
   const target = document.querySelector('#filtered');
   const key = pageCollection[page];
-  if (key) target.innerHTML = table(config[key].headers, listRows(key), query ? 'Aucun résultat' : 'Aucun ' + config[key].singular);
+  if (key) target.innerHTML = listTable(key);
   if (page === 'loyers') target.innerHTML = rentTable(filteredRents());
   if (page === 'quittances') target.innerHTML = receiptRows();
 }
@@ -341,6 +374,7 @@ function navigate() {
   if (nextPage !== page) {
     query = '';
     selectedStatus = '';
+    listFilter = '';
   }
   page = nextPage;
   rentDetailId = detail?.[1] || '';
@@ -376,8 +410,8 @@ function dialog(title, body, onSubmit, submitLabel = 'Enregistrer') {
 }
 
 const listOptions = (key, label) => [['',label], ...state[key].map(item => [item.id,item.name])];
-const numberInput = (name,label,value,min = 0,max = 999999999,step = amountStep()) =>
-  input(name,label,value,{type:'number',attrs:'min="' + min + '" max="' + max + '" step="' + step + '"'});
+const numberInput = (name,label,value,{min = 0,max = 999999999,step = amountStep(),required = true} = {}) =>
+  input(name,label,value,{type:'number',required,attrs:'min="' + min + '" max="' + max + '" step="' + step + '"'});
 
 function contactFields(item) {
   return input('name','Nom complet ou raison sociale',item.name,{full:true,attrs:'maxlength="100"'}) +
@@ -411,9 +445,10 @@ function editItem(key, id) {
       select('tenant','Locataire',listOptions('tenants','Sélectionner un locataire'),item.tenant,locked ? 'disabled' : '') +
       input('start','Date de début',item.start || today(),{type:'date',attrs:locked ? 'disabled' : 'min="1900-01-01" max="9999-12-31"'}) +
       input('end','Date de fin',item.end,{type:'date',required:false,attrs:'min="1900-01-01" max="9999-12-31"'}) +
-      numberInput('rent','Loyer mensuel (' + state.settings.currency + ')',(item.rent ?? '') === '' ? '' : item.rent / 100) +
-      numberInput('charges','Charges mensuelles (' + state.settings.currency + ')',(item.charges ?? 0) / 100) +
-      numberInput('dueDay','Jour d’échéance',item.dueDay ?? 5,1,31,1);
+      numberInput('rent','Loyer mensuel (' + currencyUnit() + ')',item.rent == null ? '' : item.rent / 100) +
+      numberInput('charges','Charges mensuelles (' + currencyUnit() + ')',item.charges ? item.charges / 100 : '',{required:false}) +
+      input('chargeType','Nature des charges',item.chargeType,{required:false,attrs:'maxlength="80" placeholder="Ex. eau, électricité"'}) +
+      numberInput('dueDay','Jour d’échéance',item.dueDay ?? 5,{min:1,max:31,step:1});
   }
   dialog(id ? 'Modifier le ' + config[key].singular : config[key].create, '<div class="fields">' + fields + '</div>', async values => {
     const record = {...item, ...values, id:id || uid()};
@@ -463,7 +498,7 @@ function paymentForm(id) {
   const item = periodItem(id);
   if (!item || item.paid >= item.expected) return;
   const left = item.expected - item.paid;
-  const fields = numberInput('amount','Montant reçu (' + state.settings.currency + ')',left / 100,amountStep(),left / 100) +
+  const fields = numberInput('amount','Montant reçu (' + currencyUnit() + ')',left / 100,{min:amountStep(),max:left / 100}) +
     input('date','Date d’encaissement',today(),{type:'date',attrs:'min="1900-01-01" max="' + today() + '"'}) +
     select('method','Mode de paiement',[['Virement','Virement'],['Espèces','Espèces'],['Chèque','Chèque'],['Carte','Carte'],['Autre','Autre']],'Virement') +
     input('note','Référence ou note', '', {required:false,attrs:'maxlength="130"'});
@@ -498,7 +533,8 @@ function rentDetails(id) {
     esc(monthLabel(item.month)) + ' · Échéance le ' + dateLabel(item.due) + '</span></div>' +
     '<section class="stats detail-stats" aria-label="Montants de l’échéance">' + figures.map(([label,amount]) =>
       '<article class="stat"><span>' + label + '</span><strong>' + money(amount) + '</strong></article>').join('') + '</section>' +
-    '<p class="detail-breakdown"><span>Loyer <strong>' + money(item.rent) + '</strong></span><span>Charges <strong>' +
+    '<p class="detail-breakdown"><span>Loyer <strong>' + money(item.rent) + '</strong></span><span>Charges' +
+    (item.chargeType ? ' (' + esc(item.chargeType) + ')' : '') + ' <strong>' +
     money(item.charges) + '</strong></span></p>' +
     '<section class="panel"><div class="panel-head"><h2>Historique des paiements</h2></div>' +
     table(historyColumns,historyRows,'Aucun paiement enregistré') + '</section>';
@@ -518,7 +554,9 @@ function adjustmentForm(id) {
   if (!item || state.receipts.some(r => r.lease === item.lease.id && r.month === item.month)) return;
   dialog('Ajuster les montants du mois', '<p class="notice">' + esc(monthLabel(item.month)) +
     ' · Vous pouvez notamment ajuster le loyer d’un mois partiel.</p><div class="fields">' +
-    numberInput('rent','Loyer',item.rent / 100) + numberInput('charges','Charges',item.charges / 100) + '</div>', async values => {
+    numberInput('rent','Loyer (' + currencyUnit() + ')',item.rent / 100) +
+    numberInput('charges','Charges (' + currencyUnit() + ')',item.charges ? item.charges / 100 : '',{required:false}) +
+    '</div>', async values => {
     const rent = cents(values.rent);
     const charges = cents(values.charges);
     if (rent + charges < item.paid) throw new Error('Le nouveau total ne peut pas être inférieur aux paiements déjà reçus.');
@@ -538,17 +576,31 @@ function receiptBounds(lease, month) {
 }
 
 function receiptHtml(r) {
-  const logo = r.agency === 'Holding Group' ? '<img class="receipt-logo" src="logo-holding-group.png" alt="">' : '';
-  const demoLabel = hostedDemo || state.settings.demo ? '<p class="ref"><strong>DOCUMENT DE DÉMONSTRATION</strong></p>' : '';
-  return '<article class="receipt">' + logo + demoLabel + '<p class="ref">' + esc(r.reference) + '</p><h1>Quittance de loyer</h1><p><strong>' +
-    esc(r.agency) + '</strong>' + (r.agencyAddress ? '<br>' + esc(r.agencyAddress) : '') + (r.contact ? '<br>' + esc(r.contact) : '') +
-    '</p><p><strong>Bailleur</strong><br>' + esc(r.ownerName) + '</p><p><strong>Locataire</strong><br>' + esc(r.tenantName) +
-    '</p><p><strong>Logement</strong><br>' + esc(r.propertyName) + '<br>' + esc(r.propertyAddress) +
-    '</p><p>Nous attestons avoir reçu la totalité du loyer et des charges pour la période du <strong>' + dateLabel(r.from) +
-    '</strong> au <strong>' + dateLabel(r.to) + '</strong>.</p><dl><dt>Loyer</dt><dd>' + money(r.rent,r.currency) +
-    '</dd><dt>Charges</dt><dd>' + money(r.charges,r.currency) + '</dd><dt><strong>Total reçu</strong></dt><dd><strong>' +
-    money(r.rent+r.charges,r.currency) + '</strong></dd></dl><p>Établie le ' + dateLabel(r.issued) +
-    '</p><p class="sign">Signature de l’agence</p></article>';
+  const logo = r.agency === 'Holding Group' ? '<img class="receipt-logo" src="logo-holding-group.png" alt="Holding Group">' : '';
+  const demoLabel = hostedDemo || state.settings.demo ? '<p class="receipt-demo">DOCUMENT DE DÉMONSTRATION</p>' : '';
+  const agency = esc(r.agency);
+  const tenant = esc(r.tenantName);
+  const total = money(r.rent + r.charges,r.currency);
+  const agencyContact = (r.agencyAddress ? '<span>' + esc(r.agencyAddress) + '</span>' : '') +
+    (r.contact ? '<span>' + esc(r.contact) + '</span>' : '');
+  const period = 'Du ' + dateLabel(r.from) + ' au ' + dateLabel(r.to);
+  return '<article class="receipt"><header class="receipt-header"><div>' + (logo || '<strong>' + agency + '</strong>') +
+    '</div><div class="receipt-reference"><strong>Réf. ' + esc(r.reference) + '</strong><span>Établie le ' +
+    dateLabel(r.issued) + '</span></div></header>' + demoLabel +
+    '<div class="receipt-title"><div><h1>Quittance de loyer</h1><p>' + period + '</p></div><span class="tag paid">Payé</span></div>' +
+    '<div class="receipt-parties"><section><h2>Agence</h2><strong>' + agency + '</strong>' + agencyContact +
+    '</section><section><h2>Locataire</h2><strong>' + tenant + '</strong></section></div>' +
+    '<div class="receipt-property"><h2>Logement loué</h2><strong>' + esc(r.propertyName) + '</strong><span>' +
+    esc(r.propertyAddress) + '</span></div>' +
+    '<dl class="receipt-amounts"><dt>Loyer hors charges</dt><dd>' + money(r.rent,r.currency) +
+    '</dd><dt>Charges</dt><dd>' + money(r.charges,r.currency) + '</dd>' +
+    '<dt class="receipt-total">Total reçu</dt><dd class="receipt-total">' + total + '</dd></dl>' +
+    '<p class="receipt-declaration"><strong>' + agency + '</strong> atteste avoir reçu de <strong>' + tenant +
+    '</strong> la somme de <strong>' + total + '</strong> au titre de la location pour la période du ' +
+    dateLabel(r.from) + ' au ' + dateLabel(r.to) + '.' +
+    (r.paidOn ? ' Le solde a été réglé le ' + dateLabel(r.paidOn) + '.' : '') + '</p>' +
+    '<footer class="receipt-signature"><div><strong>' + agency +
+    '</strong><div class="receipt-signature-space"></div><span>Signature de l’agence</span></div></footer></article>';
 }
 
 function openReceipt(id) {
@@ -570,7 +622,8 @@ function receiptAction(id) {
     reference:'Q-' + today().slice(0,4) + '-' + String(state.receipts.length + 1).padStart(4,'0'),
     agency:s.agency, agencyAddress:s.address, contact:s.contact, currency:s.currency,
     propertyName:property.name, propertyAddress:property.address, ownerName:byId('owners',property.owner).name,
-    tenantName:byId('tenants',item.lease.tenant).name, from,to,rent:item.rent,charges:item.charges};
+    tenantName:byId('tenants',item.lease.tenant).name, from,to,rent:item.rent,charges:item.charges,
+    paidOn:item.payments.map(payment => payment.date).sort().at(-1)};
   dialog('Émettre la quittance', receiptHtml(record), async () => {
     await write(next => next.receipts.push(record), 'Quittance émise.');
     openReceipt(record.id);
@@ -590,10 +643,12 @@ function demoData() {
     .map(([id,name,email]) => ({id,name,email,phone:''}));
   const month = currentMonth();
   const year = Number(month.slice(0,4));
-  data.leases = [['l1','p1','t1',72500,4500],['l2','p2','t2',89000,6500],['l3','p3','t3',61000,4000]]
-    .map(([id,property,tenant,rent,charges]) => ({id,property,tenant,rent,charges,start:(year-1) + '-08-01',end:'',dueDay:5}));
-  data.payments = [['a1','l1',77000],['a2','l2',40000]].map(([id,lease,amount]) => ({
-    id,lease,amount,month,date:month + '-01',method:'Virement',note:''
+  data.leases = [['l1','p1','t1',150000,5000,'Eau'],['l2','p2','t2',225000,0,''],['l3','p3','t3',110000,0,'']]
+    .map(([id,property,tenant,rent,charges,chargeType]) => ({
+      id,property,tenant,rent:rent * 100,charges:charges * 100,chargeType,start:(year-1) + '-08-01',end:'',dueDay:5
+    }));
+  data.payments = [['a1','l1',155000],['a2','l2',100000]].map(([id,lease,amount]) => ({
+    id,lease,amount:amount * 100,month,date:month + '-01',method:'Virement',note:''
   }));
   return data;
 }
@@ -696,6 +751,10 @@ document.addEventListener('change', event => {
   }
   if (event.target.id === 'status') {
     selectedStatus = event.target.value;
+    showFiltered();
+  }
+  if (event.target.id === 'list-filter') {
+    listFilter = event.target.value;
     showFiltered();
   }
 });
