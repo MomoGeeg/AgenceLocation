@@ -22,7 +22,7 @@ const sessionKey = token => prefix + 'session:' + digest(token);
 let redisClient;
 let connecting;
 const initial = () => ({
-  settings:{agency:'Holding Group',contact:'',address:'',currency:'EUR',demo:false},
+  settings:{agency:'Holding Group',contact:'',address:'',currency:'XOF',demo:false},
   owners:[],properties:[],tenants:[],leases:[],payments:[],adjustments:[],receipts:[]
 });
 
