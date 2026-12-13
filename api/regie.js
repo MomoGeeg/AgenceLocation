@@ -2,19 +2,25 @@
 
 const {createHash, randomBytes, scrypt, timingSafeEqual} = require('node:crypto');
 const {promisify} = require('node:util');
+const {createClient} = require('@redis/client');
 const validateState = require('../public/validation.js');
 
 const derive = promisify(scrypt);
 const maxBody = 3 * 1024 * 1024;
 const duration = 12 * 60 * 60;
-const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-const secret = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+const restUrl = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
+const restToken = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+const hasRest = Boolean(restUrl?.startsWith('https://') && restToken);
+const redisUrl = process.env.REDIS_URL;
+const hasRedisUrl = /^rediss?:\/\//.test(redisUrl || '');
 const setupKey = process.env.REGIE_SETUP_KEY;
 const prefix = 'regie:v1:';
 const accountKey = prefix + 'account';
 const stateKey = prefix + 'state';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const sessionKey = token => prefix + 'session:' + digest(token);
+let redisClient;
+let connecting;
 const initial = () => ({
   settings:{agency:'Holding Group',contact:'',address:'',currency:'EUR',demo:false},
   owners:[],properties:[],tenants:[],leases:[],payments:[],adjustments:[],receipts:[]
@@ -34,9 +40,25 @@ const registerAttempt = [
 ].join('\n');
 
 async function redis(...command) {
-  const response = await fetch(url,{
+  if (!hasRest) {
+    if (!redisClient) {
+      redisClient = createClient({
+        url:redisUrl,
+        socket:{connectTimeout:5000,reconnectStrategy:false},
+        disableOfflineQueue:true
+      });
+      redisClient.on('error', error => console.error('Régie Redis', error.name, error.code || ''));
+    }
+    if (connecting) await connecting;
+    else if (!redisClient.isReady) {
+      connecting = redisClient.connect().finally(() => { connecting = undefined; });
+      await connecting;
+    }
+    return redisClient.withCommandOptions({abortSignal:AbortSignal.timeout(7000)}).sendCommand(command.map(String));
+  }
+  const response = await fetch(restUrl,{
     method:'POST',
-    headers:{Authorization:'Bearer ' + secret,'Content-Type':'application/json'},
+    headers:{Authorization:'Bearer ' + restToken,'Content-Type':'application/json'},
     body:JSON.stringify(command),
     signal:AbortSignal.timeout(7000)
   });
@@ -120,8 +142,8 @@ module.exports = async function handler(req,res) {
   if (req.headers['x-regie'] !== 'client' || !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) {
     return send(res,403,{error:'Requête refusée.'});
   }
-  if (!url?.startsWith('https://') || !secret) {
-    return send(res,503,{error:'Connectez une base Upstash Redis au projet Vercel.'});
+  if (!hasRest && !hasRedisUrl) {
+    return send(res,503,{error:'Connectez une base Redis au projet Vercel.'});
   }
   const method = req.method;
   const action = req.query?.action;
