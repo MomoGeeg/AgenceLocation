@@ -8,5 +8,8 @@
   "scripts": {
     "start": "node serveur.cjs",
     "check": "node --check serveur.cjs && node --check api/regie.js && node --check public/app.js && node --check public/validation.js"
+  },
+  "dependencies": {
+    "@redis/client": "5.10.0"
   }
 }

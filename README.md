@@ -5,7 +5,7 @@ Application de gestion locative en français. Elle couvre les bailleurs, biens, 
 ## Déploiement sur Vercel
 
 1. Importez le dépôt GitHub dans Vercel. Le preset **Other** et le dossier public sont définis dans `vercel.json`.
-2. Depuis le Marketplace, connectez une base **Upstash Redis** dédiée. Affectez les variables `KV_REST_API_URL` et `KV_REST_API_TOKEN` à l’environnement Production. Les noms `UPSTASH_REDIS_REST_URL` et `UPSTASH_REDIS_REST_TOKEN` sont également acceptés.
+2. Depuis le Marketplace, connectez une base Redis dédiée à l’environnement Production. Régie accepte `REDIS_URL` ainsi que les variables REST d’Upstash `KV_REST_API_URL` et `KV_REST_API_TOKEN` ou `UPSTASH_REDIS_REST_URL` et `UPSTASH_REDIS_REST_TOKEN`. Si les deux modes sont configurés, Régie utilise l’API REST. Pour les données réelles, utilisez une connexion chiffrée (`rediss://` ou API REST HTTPS).
 3. Créez dans Vercel la variable secrète de production `REGIE_SETUP_KEY`, contenant au moins 24 caractères aléatoires. Redéployez après la configuration des variables.
 4. Ouvrez l’URL HTTPS publique de l’application. Utilisez le code d’activation pour créer le compte de l’agence et choisissez votre mot de passe. Après la création du compte, retirez le code d’activation de la configuration et redéployez. Le compte, les dossiers et les sessions sont conservés dans Redis.
 5. Pour installer Régie, utilisez le menu d’installation de Chrome ou Edge sur ordinateur et Android. Sur iPhone, utilisez **Partager → Sur l’écran d’accueil** dans Safari.
@@ -18,4 +18,4 @@ Lancez `node serveur.cjs` avec Node.js 22 ou supérieur et ouvrez http://127.0.0
 
 La commande `npm run check` vérifie la syntaxe JavaScript.
 
-[Documentation Vercel](https://vercel.com/docs/project-configuration/vercel-json) · [Intégration Upstash Redis](https://upstash.com/docs/redis/howto/vercelintegration)
+[Configuration Vercel](https://vercel.com/docs/project-configuration/vercel-json) · [Redis sur Vercel](https://vercel.com/docs/redis) · [Intégration Upstash](https://upstash.com/docs/redis/howto/vercelintegration)
