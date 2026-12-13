@@ -359,6 +359,7 @@ function preferences() {
 
 function render() {
   if (!connected) return;
+  document.body.classList.remove('auth-mode');
   document.querySelector('#nav').innerHTML = Object.entries(pages).map(([key,[label,icon]]) =>
     '<a href="#' + key + '"' + (page === key ? ' aria-current="page"' : '') + '><span class="nav-icon" aria-hidden="true">' + icon + '</span>' + label + '</a>').join('');
   document.querySelector('#sidebar-agency').textContent = state.settings.agency;
@@ -733,24 +734,47 @@ function restoreBackup() {
   }, 'Restaurer');
 }
 
-function authView(setup, setupAllowed = true, setupKeyRequired = false) {
+function authScreen(title,description,content) {
   connected = false;
   if (modal.open) modal.close();
-  document.querySelector('#nav').textContent = '';
-  document.querySelector('#sidebar-agency').textContent = 'Accès à l’agence';
-  const logout = document.querySelector('#sidebar-logout');
-  if (logout) logout.hidden = true;
-  main.innerHTML = header(setup ? 'Configurer votre accès' : 'Connexion', 'Espace de gestion locative') +
-    '<section class="panel preferences"><h2>' + (setup ? 'Compte de l’agence' : 'Votre compte') + '</h2>' +
-    (setup && !setupAllowed ? '<p>' + (setupKeyRequired ? 'Configurez le code d’activation dans les réglages Vercel.' :
-      'Ouvrez d’abord l’application sur l’ordinateur qui héberge Régie pour créer le compte.') + '</p>' :
-      '<form id="auth-form" data-setup="' + String(setup) + '"><div class="fields">' +
-      input('username','Identifiant','',{full:true,attrs:'maxlength="60" autocomplete="username"'}) +
-      input('password','Mot de passe','',{type:'password',full:true,attrs:setup ? 'minlength="12" maxlength="128" autocomplete="new-password"' : 'maxlength="128" autocomplete="current-password"',
-        hint:setup ? 'Choisissez un mot de passe d’au moins 12 caractères.' : ''}) +
-      (setupKeyRequired ? input('setupKey','Code d’activation','',{type:'password',full:true,attrs:'maxlength="200" autocomplete="off"'}) : '') +
-      '</div><p class="error" role="alert"></p><button class="primary">' + (setup ? 'Créer le compte' : 'Se connecter') + '</button></form>') +
-    '<p><a href="?demo=1">Ouvrir la démo avec des données fictives</a></p></section>';
+  document.body.classList.add('auth-mode');
+  document.title = title + ' — Régie';
+  main.innerHTML = '<section class="auth-card" aria-labelledby="auth-title"><header class="auth-brand">' +
+    '<img src="logo-holding-group.png" alt="Holding Group"><span>Régie · Gestion locative</span></header>' +
+    '<div class="auth-content"><h1 id="auth-title">' + esc(title) + '</h1><p class="auth-description">' +
+    esc(description) + '</p>' + content + '</div></section>';
+}
+
+function authView(setup, setupAllowed = true, setupKeyRequired = false) {
+  const title = setup ? 'Configurer votre accès' : 'Connexion';
+  const description = setup ? 'Créez le premier compte de l’agence.' : 'Accédez à l’espace de gestion de votre agence.';
+  if (setup && !setupAllowed) {
+    authScreen(title,setupKeyRequired ? 'Configurez le code d’activation dans les réglages Vercel.' :
+      'Ouvrez d’abord l’application sur l’ordinateur qui héberge Régie pour créer le compte.','');
+    return;
+  }
+  const passwordHelp = setup ? '<small id="password-help">Au moins 12 caractères.</small>' : '';
+  const passwordAttributes = setup ? 'minlength="12" autocomplete="new-password" aria-describedby="password-help"' :
+    'autocomplete="current-password"';
+  authScreen(title,description,'<form id="auth-form" data-setup="' + String(setup) + '"><div class="fields">' +
+    input('username','Identifiant','',{full:true,attrs:'maxlength="60" autocomplete="username" autocapitalize="none" spellcheck="false"'}) +
+    '<div class="auth-field"><label for="auth-password">Mot de passe</label><div class="auth-password-control">' +
+    '<input id="auth-password" name="password" type="password" maxlength="128" required ' + passwordAttributes + '>' +
+    '<button type="button" class="auth-password-toggle" data-action="toggle-password" aria-controls="auth-password" aria-label="Afficher le mot de passe">Afficher</button></div>' +
+    passwordHelp + '</div>' +
+    (setupKeyRequired ? input('setupKey','Code d’activation','',{type:'password',full:true,attrs:'maxlength="200" autocomplete="off"'}) : '') +
+    '</div><p class="error" role="alert"></p><button class="primary auth-submit">' +
+    (setup ? 'Créer le compte' : 'Se connecter') + '</button></form>');
+}
+
+function togglePassword() {
+  const field = document.querySelector('#auth-password');
+  const toggle = document.querySelector('.auth-password-toggle');
+  const visible = field.type === 'password';
+  field.type = visible ? 'text' : 'password';
+  const verb = visible ? 'Masquer' : 'Afficher';
+  toggle.textContent = verb;
+  toggle.setAttribute('aria-label',verb + ' le mot de passe');
 }
 
 async function start() {
@@ -760,10 +784,9 @@ async function start() {
     navigate();
   } catch (error) {
     if (error.status === 401) authView(error.payload.setup, error.payload.setupAllowed,error.payload.setupKeyRequired);
-    else if (error.status === 503) main.innerHTML = header('Configuration nécessaire',error.message) +
-      '<div class="actions">' + button('Réessayer','retry','','primary') + ' <a class="secondary control" href="?demo=1">Ouvrir la démo</a></div>';
-    else main.innerHTML = header('Accès indisponible', 'Vérifiez le stockage du navigateur ou relancez le serveur Régie.') +
-      '<div class="actions">' + button('Réessayer','retry','','primary') + '</div>';
+    else authScreen(error.status === 503 ? 'Configuration nécessaire' : 'Accès indisponible',
+      error.status === 503 ? error.message : 'Vérifiez le stockage du navigateur ou relancez le serveur Régie.',
+      button('Réessayer','retry','','primary'));
   }
 }
 
@@ -785,6 +808,7 @@ const actions = {
   export:downloadBackup,
   import:restoreBackup,
   logout:async () => { await api('/api/logout',{method:'POST'}); state = initial(); await start(); },
+  'toggle-password':togglePassword,
   close:() => modal.close(),
   retry:start
 };
@@ -825,7 +849,11 @@ document.addEventListener('submit', async event => {
   event.preventDefault();
   const values = Object.fromEntries([...new FormData(form)].map(([k,v]) => [k,v.trim()]));
   const control = event.submitter;
-  if (control) control.disabled = true;
+  const originalLabel = control?.textContent;
+  if (control) {
+    control.disabled = true;
+    if (form.id === 'auth-form') control.textContent = 'Connexion…';
+  }
   try {
     if (form.id === 'auth-form') {
       values.password = new FormData(form).get('password');
@@ -838,7 +866,10 @@ document.addEventListener('submit', async event => {
   } catch (error) {
     form.querySelector('.error').textContent = error.message;
   } finally {
-    if (control) control.disabled = false;
+    if (control) {
+      control.disabled = false;
+      control.textContent = originalLabel;
+    }
   }
 });
 
