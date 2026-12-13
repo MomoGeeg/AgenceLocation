@@ -4,9 +4,11 @@ const {createHash, randomBytes, scrypt, timingSafeEqual} = require('node:crypto'
 const {promisify} = require('node:util');
 const {createClient} = require('@redis/client');
 const validateState = require('../public/validation.js');
+const {validateContractUpload} = validateState;
 
 const derive = promisify(scrypt);
-const maxBody = 3 * 1024 * 1024;
+const maxStateBytes = 3 * 1024 * 1024;
+const maxBody = 4 * 1024 * 1024;
 const duration = 12 * 60 * 60;
 const restUrl = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const restToken = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -29,7 +31,17 @@ const initial = () => ({
 const updateState = [
   "local current = redis.call('HGET', KEYS[1], 'revision') or '0'",
   'if current ~= ARGV[1] then return 0 end',
-  "redis.call('HSET', KEYS[1], 'revision', ARGV[2], 'data', ARGV[3])",
+  "local uploaded = ARGV[4]",
+  "for i = 6, #ARGV do",
+  "  if ARGV[i] ~= uploaded and redis.call('HEXISTS', KEYS[1], 'document:' .. ARGV[i]) == 0 then return -1 end",
+  "end",
+  "if uploaded ~= '' then",
+  "  local field = 'document:' .. uploaded",
+  "  if redis.call('HEXISTS', KEYS[1], field) == 1 then return 0 end",
+  "  redis.call('HSET', KEYS[1], 'revision', ARGV[2], 'data', ARGV[3], field, ARGV[5])",
+  "else",
+  "  redis.call('HSET', KEYS[1], 'revision', ARGV[2], 'data', ARGV[3])",
+  "end",
   'return 1'
 ].join('\n');
 
@@ -166,16 +178,31 @@ module.exports = async function handler(req,res) {
     }
     if (method === 'GET' && action === 'state') {
       const [data,revision] = await redis('HMGET',stateKey,'data','revision');
-      return send(res,200,{state:data ? JSON.parse(data) : initial(), revision:Number(revision ?? 0)});
+      const state = data ? JSON.parse(data) : initial();
+      const leaseId = req.query?.document;
+      if (leaseId !== undefined) {
+        const document = state.leases.find(lease => lease.id === leaseId)?.document;
+        const content = document && await redis('HGET',stateKey,'document:' + document.id);
+        return content ? send(res,200,{document,content}) : send(res,404,{error:'Contrat introuvable.'});
+      }
+      return send(res,200,{state,revision:Number(revision ?? 0)});
     }
     if (method === 'PUT' && action === 'state') {
       const body = parseBody(req);
       if (!body || !Number.isSafeInteger(body.revision) || body.revision < 0) {
         return send(res,400,{error:'Données trop volumineuses ou révision invalide.'});
       }
-      try { validateState(body.state); } catch (error) { return send(res,400,{error:error.message}); }
+      try {
+        validateState(body.state);
+        if (body.upload) validateContractUpload(body.state,body.upload);
+      } catch (error) { return send(res,400,{error:error.message}); }
+      const serialized = JSON.stringify(body.state);
+      if (Buffer.byteLength(serialized) > maxStateBytes) return send(res,413,{error:'Les données dépassent la taille autorisée.'});
       const revision = body.revision + 1;
-      const saved = await redis('EVAL',updateState,1,stateKey,String(body.revision),String(revision),JSON.stringify(body.state));
+      const documents = body.state.leases.flatMap(lease => lease.document ? [lease.document.id] : []);
+      const saved = await redis('EVAL',updateState,1,stateKey,String(body.revision),String(revision),serialized,
+        body.upload?.id || '',body.upload?.content || '',...documents);
+      if (saved === -1) return send(res,400,{error:'Un contrat de cette sauvegarde est absent de cet espace.'});
       if (saved !== 1) {
         return send(res,409,{error:'Les données ont changé sur un autre appareil. Rouvrez le formulaire.'});
       }
