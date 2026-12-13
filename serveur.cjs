@@ -6,6 +6,7 @@ const {readFileSync, mkdirSync, writeFileSync, renameSync, existsSync} = require
 const {join} = require('node:path');
 const {networkInterfaces} = require('node:os');
 const validateState = require('./public/validation.js');
+const {documentsForState} = validateState;
 
 const directory = process.env.REGIE_DATA_DIR || join(__dirname, 'donnees');
 const dataPath = join(directory, 'agence.json');
@@ -94,7 +95,8 @@ const server = createServer({requestTimeout:30000, headersTimeout:10000}, async 
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
   try {
-    const path = new URL(req.url,'http://regie.local').pathname;
+    const requestUrl = new URL(req.url,'http://regie.local');
+    const path = requestUrl.pathname;
     const asset = Object.hasOwn(assets,path) && assets[path];
     if (req.method === 'GET' && asset) {
       res.writeHead(200,{'Content-Type':asset[1]});
@@ -143,12 +145,24 @@ const server = createServer({requestTimeout:30000, headersTimeout:10000}, async 
       res.setHeader('Set-Cookie','regie=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
       return send(res,200,{ok:true});
     }
-    if (req.method === 'GET' && path === '/api/state') return send(res,200,{state:data.state,revision:data.revision});
+    if (req.method === 'GET' && path === '/api/state') {
+      const leaseId = requestUrl.searchParams.get('document');
+      if (leaseId !== null) {
+        const document = data.state.leases.find(lease => lease.id === leaseId)?.document;
+        const content = document && data.documents?.[document.id];
+        return content ? send(res,200,{document,content}) : send(res,404,{error:'Contrat introuvable.'});
+      }
+      return send(res,200,{state:data.state,revision:data.revision});
+    }
     if (req.method === 'PUT' && path === '/api/state') {
       const next = await readBody(req);
       if (next.revision !== data.revision) return send(res,409,{error:'Les données ont changé sur un autre appareil. Rouvrez le formulaire.'});
-      try { validateState(next.state); } catch (error) { return send(res,400,{error:error.message}); }
-      save({...data,state:next.state,revision:data.revision + 1});
+      let documents;
+      try {
+        validateState(next.state);
+        documents = documentsForState(next.state,data.documents,next.upload);
+      } catch (error) { return send(res,400,{error:error.message}); }
+      save({...data,state:next.state,documents,revision:data.revision + 1});
       return send(res,200,{state:data.state,revision:data.revision});
     }
     return send(res,404,{error:'Page introuvable.'});
