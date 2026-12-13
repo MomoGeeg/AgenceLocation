@@ -1,5 +1,46 @@
 'use strict';
 
+const maxContractBytes = 2 * 1024 * 1024;
+const contractSignatures = {
+  'application/pdf':'%PDF-',
+  'image/jpeg':'\xff\xd8\xff',
+  'image/png':'\x89PNG\r\n\x1a\n'
+};
+
+function validContract(document) {
+  return document && typeof document.id === 'string' && /^[a-f0-9]{24}$/.test(document.id) &&
+    typeof document.name === 'string' && document.name.trim() && document.name.length <= 120 &&
+    !/[\u0000-\u001f\u007f/\\]/.test(document.name) && Object.hasOwn(contractSignatures,document.type) &&
+    Number.isInteger(document.size) && document.size > 0 && document.size <= maxContractBytes;
+}
+
+function validateContractUpload(state, upload) {
+  if (!upload) return;
+  const contract = state.leases.find(lease => lease.document?.id === upload.id)?.document;
+  const length = contract ? 4 * Math.ceil(contract.size / 3) : 0;
+  if (!contract || typeof upload.content !== 'string' || upload.content.length !== length) {
+    throw new Error('Le contrat joint est incomplet.');
+  }
+  let binary;
+  try { binary = atob(upload.content); } catch { binary = ''; }
+  if (binary.length !== contract.size || !binary.startsWith(contractSignatures[contract.type])) {
+    throw new Error('Le contrat doit être un fichier PDF, JPEG ou PNG valide.');
+  }
+}
+
+function documentsForState(state, previous, upload) {
+  validateContractUpload(state,upload);
+  const documents = {...previous};
+  if (upload) {
+    if (Object.hasOwn(documents,upload.id)) throw new Error('Un contrat utilise déjà cette référence.');
+    documents[upload.id] = upload.content;
+  }
+  if (state.leases.some(lease => lease.document && !Object.hasOwn(documents,lease.document.id))) {
+    throw new Error('Un contrat de cette sauvegarde est absent de cet espace.');
+  }
+  return documents;
+}
+
 function validateState(state) {
   const fail = message => { throw new Error('Données invalides. ' + message); };
   const object = v => v && typeof v === 'object' && !Array.isArray(v);
@@ -37,7 +78,8 @@ function validateState(state) {
   const properties = map('properties',p => str(p.name,100,1) && str(p.address,200,1) && owners.has(p.owner));
   const leases = map('leases',l => properties.has(l.property) && tenants.has(l.tenant) && date(l.start) &&
     (l.end === '' || (date(l.end) && l.end >= l.start)) && amount(l.rent) && amount(l.charges) &&
-    (l.chargeType === undefined || str(l.chargeType,80)) && integer(l.dueDay,1,31));
+    (l.chargeType === undefined || str(l.chargeType,80)) && (l.document === undefined || validContract(l.document)) &&
+    integer(l.dueDay,1,31));
   const previous = new Map();
   const sorted = [...leases.values()].sort((a,b) => a.start.localeCompare(b.start));
   for (const l of sorted) {
@@ -80,4 +122,8 @@ function validateState(state) {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = validateState;
+if (typeof module !== 'undefined') {
+  module.exports = validateState;
+  module.exports.validateContractUpload = validateContractUpload;
+  module.exports.documentsForState = documentsForState;
+}

@@ -71,3 +71,15 @@ dialog{width:min(570px,calc(100% - 22px));max-height:calc(100% - 24px);border:1p
   .receipt-signature{margin-top:9mm}
   .receipt-signature-space{min-height:25mm}
 }
+
+.sidebar-footer{gap:8px}
+#sidebar-agency{min-width:0;flex:1;overflow-wrap:anywhere}
+.sidebar-logout{display:grid;place-items:center;padding:0 8px;min-height:35px;flex:none;border-radius:8px;background:#2b5142;color:#fff;font-size:12px;line-height:1}
+.sidebar-logout:hover{background:#386653}
+.sidebar-logout:focus-visible{outline-color:#c5ebc7}
+.sidebar-logout[hidden]{display:none}
+.fields input[type=file]{width:100%;max-width:100%;font-size:13px}
+@media(max-width:750px) {
+  .sidebar-footer{display:flex;margin-top:4px;padding:5px 4px 0;min-height:40px}
+  .sidebar-logout{min-height:40px}
+}

@@ -17,7 +17,11 @@
     <aside class="sidebar">
       <a href="#accueil" class="brand"><img class="agency-logo" src="icone-192.png" alt=""><span><strong>Régie</strong><small>Holding Group</small></span></a>
       <nav aria-label="Navigation principale" id="nav"></nav>
-      <div class="sidebar-footer"><span class="agency-dot"></span><span id="sidebar-agency">Holding Group</span></div>
+      <div class="sidebar-footer">
+        <span class="agency-dot" aria-hidden="true"></span>
+        <span id="sidebar-agency">Holding Group</span>
+        <button type="button" class="sidebar-logout" id="sidebar-logout" data-action="logout" aria-label="Se déconnecter" title="Se déconnecter" hidden>Quitter</button>
+      </div>
     </aside>
     <main id="main" tabindex="-1"></main>
   </div>

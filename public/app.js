@@ -69,6 +69,7 @@ async function api(url, options = {}) {
     ...options,
     headers:{'Content-Type':'application/json', 'X-Regie':'client', ...options.headers}
   });
+  if (response.status === 413) throw new ApiError('Les données envoyées dépassent la taille autorisée.',413);
   const data = await response.json();
   if (!response.ok) throw new ApiError(data.error || 'Une erreur est survenue.', response.status, data);
   return data;
@@ -97,7 +98,7 @@ async function refresh() {
   if (result.revision >= revision || !connected) apply(result);
 }
 
-async function write(change, message) {
+async function write(change, message, upload) {
   if (saving) throw new Error('Un enregistrement est en cours.');
   saving = true;
   try {
@@ -110,11 +111,17 @@ async function write(change, message) {
         apply(stored);
         throw new Error('Les données ont changé dans un autre onglet. Rouvrez le formulaire.');
       }
-      const data = {state:next, revision:revision + 1};
-      localStorage.setItem(localKey, JSON.stringify(data));
+      const documents = documentsForState(next,stored.documents,upload);
+      const data = {state:next, revision:revision + 1,documents};
+      try {
+        localStorage.setItem(localKey, JSON.stringify(data));
+      } catch (error) {
+        if (error.name === 'QuotaExceededError') throw new Error('Le stockage de ce navigateur est plein.');
+        throw error;
+      }
       apply(data);
     } else {
-      apply(await api('/api/state', {method:'PUT', body:JSON.stringify({state:next, revision})}));
+      apply(await api('/api/state', {method:'PUT', body:JSON.stringify({state:next, revision, upload})}));
     }
     if (modal.open) modal.close();
     render();
@@ -235,7 +242,8 @@ function listRows(key) {
   const date = today();
   const leaseLabels = {current:'En cours',upcoming:'À venir',past:'Terminé'};
   return state[key].map(item => {
-    const action = buttons(button('Modifier','edit',key + '/' + item.id), button('Supprimer','delete',key + '/' + item.id));
+    const download = key === 'leases' && item.document ? button('Télécharger le contrat','download-contract',item.id) : '';
+    const action = buttons(button('Modifier','edit',key + '/' + item.id),download,button('Supprimer','delete',key + '/' + item.id));
     if (key === 'properties') {
       const owner = byId('owners', item.owner)?.name;
       const occupied = state.leases.some(l => l.property === item.id && inLease(l,date));
@@ -246,7 +254,7 @@ function listRows(key) {
       const property = byId('properties', item.property)?.name;
       const tenant = byId('tenants', item.tenant)?.name;
       const status = leaseStatus(item,date);
-      return [[property, tenant, item.start, item.end], [status], ['<strong>' + esc(property) + '</strong>' + small(tenant),
+      return [[property, tenant, item.start, item.end, item.document?.name], [status], ['<strong>' + esc(property) + '</strong>' + small(tenant),
         dateLabel(item.start) + (item.end ? small('au ' + dateLabel(item.end)) : small('Durée ouverte')),
         '<span class="num">' + money(item.rent + item.charges) + '</span>' + small(item.chargeType), tag(leaseLabels[status],status === 'current' ? 'paid' : ''), action]];
     }
@@ -342,7 +350,9 @@ function preferences() {
     '<section class="panel preferences"><h2>Données</h2><p>' + (localMode ?
       'Cette version conserve les données dans ce navigateur. Exportez une copie pour les sauvegarder ou les transférer.' :
       'Les appareils connectés à ce serveur utilisent les mêmes données. Exportez une copie pour les sauvegarder.') +
-    '</p><div class="actions">' + button('Exporter une sauvegarde','export','','secondary') + button('Restaurer une sauvegarde','import','','secondary') +
+    '</p>' + (state.leases.some(lease => lease.document) ?
+      '<p>Les contrats se téléchargent depuis les baux. Une sauvegarde JSON référence les fichiers de cet espace.</p>' : '') +
+    '<div class="actions">' + button('Exporter une sauvegarde','export','','secondary') + button('Restaurer une sauvegarde','import','','secondary') +
     (state.settings.demo ? button('Effacer les données de démo','reset-demo','','danger') : '') +
     (!localMode ? button('Se déconnecter','logout','','secondary') : '') + '</div></section>';
 }
@@ -352,6 +362,8 @@ function render() {
   document.querySelector('#nav').innerHTML = Object.entries(pages).map(([key,[label,icon]]) =>
     '<a href="#' + key + '"' + (page === key ? ' aria-current="page"' : '') + '><span class="nav-icon" aria-hidden="true">' + icon + '</span>' + label + '</a>').join('');
   document.querySelector('#sidebar-agency').textContent = state.settings.agency;
+  const logout = document.querySelector('#sidebar-logout');
+  if (logout) logout.hidden = localMode;
   const view = {accueil:dashboard, loyers:rents, quittances:receipts, reglages:preferences};
   const banner = hostedDemo ? '<p class="notice">Version de test · Les modifications sont enregistrées dans ce navigateur. <a href="./">Accès à l’espace de l’agence</a></p>' : '';
   main.innerHTML = banner + (pageCollection[page] ? listPage(pageCollection[page]) : view[page]());
@@ -424,6 +436,23 @@ function canEdit(key) {
     [['properties','bien','Biens'],['tenants','locataire','Locataires']] : [];
 }
 
+function readContract(file) {
+  if (file.size > maxContractBytes) throw new Error('Le contrat doit faire 2 Mo maximum.');
+  const extension = file.name.split('.').at(-1).toLowerCase();
+  const type = {pdf:'application/pdf',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png'}[extension];
+  if (!type) throw new Error('Sélectionnez un contrat au format PDF, JPEG ou PNG.');
+  return new Promise((resolve,reject) => {
+    const reader = new FileReader();
+    reader.addEventListener('error',() => reject(new Error('Le contrat n’a pas pu être lu.')),{once:true});
+    reader.addEventListener('load',() => {
+      const name = file.name.length <= 120 ? file.name : file.name.slice(0,119 - extension.length) + '.' + extension;
+      const document = {id:uid(),name,type,size:file.size};
+      resolve({document,upload:{id:document.id,content:reader.result.split(',')[1]}});
+    },{once:true});
+    reader.readAsDataURL(file);
+  });
+}
+
 function editItem(key, id) {
   const missing = canEdit(key).filter(([list]) => !state[list].length);
   if (missing.length) {
@@ -448,10 +477,15 @@ function editItem(key, id) {
       numberInput('rent','Loyer mensuel (' + currencyUnit() + ')',item.rent == null ? '' : item.rent / 100) +
       numberInput('charges','Charges mensuelles (' + currencyUnit() + ')',item.charges ? item.charges / 100 : '',{required:false}) +
       input('chargeType','Nature des charges',item.chargeType,{required:false,attrs:'maxlength="80" placeholder="Ex. eau, électricité"'}) +
-      numberInput('dueDay','Jour d’échéance',item.dueDay ?? 5,{min:1,max:31,step:1});
+      numberInput('dueDay','Jour d’échéance',item.dueDay ?? 5,{min:1,max:31,step:1}) +
+      '<label class="full">Contrat signé <input name="signedContract" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png">' +
+      '<small>' + (item.document ? 'Fichier actuel : ' + esc(item.document.name) + ' · ' : '') +
+      'PDF, JPEG ou PNG · 2 Mo maximum</small></label>';
   }
   dialog(id ? 'Modifier le ' + config[key].singular : config[key].create, '<div class="fields">' + fields + '</div>', async values => {
-    const record = {...item, ...values, id:id || uid()};
+    const {signedContract,...details} = values;
+    const record = {...item, ...details, id:id || uid()};
+    let upload;
     if (key === 'leases') {
       record.rent = cents(record.rent);
       record.charges = cents(record.charges);
@@ -466,13 +500,18 @@ function editItem(key, id) {
       if (state.receipts.some(r => r.lease === id && receiptBounds(record,r.month).join('/') !== receiptBounds(item,r.month).join('/'))) {
         throw new Error('Cette modification changerait la période couverte par une quittance déjà émise.');
       }
+      if (signedContract?.name) {
+        const contract = await readContract(signedContract);
+        record.document = contract.document;
+        upload = contract.upload;
+      }
     }
     if (key !== 'leases' && !record.name) throw new Error('Renseignez le nom.');
     if (key === 'properties' && !record.address) throw new Error('Renseignez l’adresse du bien.');
     await write(next => {
       if (id) next[key] = next[key].map(existing => existing.id === id ? record : existing);
       else next[key].push(record);
-    }, 'Fiche enregistrée.');
+    }, 'Fiche enregistrée.',upload);
   });
 }
 
@@ -653,14 +692,32 @@ function demoData() {
   return data;
 }
 
-function downloadBackup() {
-  const blob = new Blob([JSON.stringify({format:'regie-v1', state},null,2)], {type:'application/json'});
+function downloadFile(blob,name) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'regie-sauvegarde-' + today() + '.json';
+  link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url),1000);
+}
+
+async function downloadContract(id) {
+  let record;
+  if (localMode) {
+    const stored = JSON.parse(localStorage.getItem(localKey) || '{}');
+    const document = stored.state?.leases.find(lease => lease.id === id)?.document;
+    record = document && {document,content:stored.documents?.[document.id]};
+  } else {
+    record = await api('/api/state?document=' + encodeURIComponent(id));
+  }
+  if (!record?.content) throw new Error('Contrat introuvable.');
+  const bytes = Uint8Array.from(atob(record.content),character => character.charCodeAt(0));
+  downloadFile(new Blob([bytes],{type:'application/octet-stream'}),record.document.name);
+}
+
+function downloadBackup() {
+  const blob = new Blob([JSON.stringify({format:'regie-v1', state},null,2)], {type:'application/json'});
+  downloadFile(blob,'regie-sauvegarde-' + today() + '.json');
 }
 
 function restoreBackup() {
@@ -681,6 +738,8 @@ function authView(setup, setupAllowed = true, setupKeyRequired = false) {
   if (modal.open) modal.close();
   document.querySelector('#nav').textContent = '';
   document.querySelector('#sidebar-agency').textContent = 'Accès à l’agence';
+  const logout = document.querySelector('#sidebar-logout');
+  if (logout) logout.hidden = true;
   main.innerHTML = header(setup ? 'Configurer votre accès' : 'Connexion', 'Espace de gestion locative') +
     '<section class="panel preferences"><h2>' + (setup ? 'Compte de l’agence' : 'Votre compte') + '</h2>' +
     (setup && !setupAllowed ? '<p>' + (setupKeyRequired ? 'Configurez le code d’activation dans les réglages Vercel.' :
@@ -716,6 +775,7 @@ const actions = {
   'cancel-payment':cancelPayment,
   receipt:receiptAction,
   'open-receipt':openReceipt,
+  'download-contract':downloadContract,
   print:id => { printArea.innerHTML = receiptHtml(byId('receipts',id)); window.print(); },
   steps:() => dialog('Créer votre premier bail','<ol><li>Enregistrez un bailleur.</li><li>Ajoutez le logement confié à l’agence.</li><li>Créez la fiche du locataire.</li><li>Renseignez le bail, puis ouvrez les loyers du mois.</li></ol>'),
   demo:() => dialog('Explorer la démonstration', '<p>Chargez des fiches fictives et testez l’encaissement et les quittances. Vous pourrez effacer la démonstration depuis les réglages.</p>',
