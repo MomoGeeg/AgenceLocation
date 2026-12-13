@@ -44,6 +44,7 @@ let revision = 0;
 let connected = false;
 let saving = false;
 let page = 'accueil';
+let rentDetailId = '';
 let selectedMonth = currentMonth();
 let query = '';
 let selectedStatus = '';
@@ -179,7 +180,7 @@ function rentTable(rows, limited = false) {
       dateLabel(due), '<span class="num">' + money(expected) + '</span>', '<span class="num">' + money(paid) + '</span>',
       tag(statusLabel[status], status),
       buttons(paid < expected ? button('Encaisser', 'payment', id) : '',
-        button('Détail', 'detail', id),
+        '<a class="ghost row-link" href="#loyers/' + esc(id) + '">Détail</a>',
         status === 'paid' && expected > 0 && (!limited || receipt) ? button('Quittance', 'receipt', id) : '')
     ];
   }), 'Aucun loyer à afficher', 'Les échéances apparaissent dès qu’un bail couvre le mois sélectionné.');
@@ -263,6 +264,7 @@ function filteredRents() {
 }
 
 function rents() {
+  if (rentDetailId) return rentDetails(rentDetailId);
   return header('Loyers', 'Suivez les échéances et enregistrez les encaissements') +
     '<div class="bar">' + monthControl() + searchBox() + '<select id="status" aria-label="Filtrer par statut">' +
     [['','Tous les statuts'],['open','À encaisser'],['late','En retard'],['partial','Partiel'],['paid','Réglé']]
@@ -320,7 +322,7 @@ function render() {
   const view = {accueil:dashboard, loyers:rents, quittances:receipts, reglages:preferences};
   const banner = hostedDemo ? '<p class="notice">Version de test · Les modifications sont enregistrées dans ce navigateur. <a href="./">Accès à l’espace de l’agence</a></p>' : '';
   main.innerHTML = banner + (pageCollection[page] ? listPage(pageCollection[page]) : view[page]());
-  document.title = pages[page][0] + ' — Régie';
+  document.title = (rentDetailId ? 'Détail de l’échéance' : pages[page][0]) + ' — Régie';
 }
 
 function showFiltered() {
@@ -334,9 +336,15 @@ function showFiltered() {
 function navigate() {
   if (modal.open) modal.close();
   const requested = location.hash.slice(1);
-  page = Object.hasOwn(pages, requested) ? requested : 'accueil';
-  query = '';
-  selectedStatus = '';
+  const detail = /^loyers\/([a-z0-9]{1,60}\/((?:19\d{2}|[2-9]\d{3})-(?:0[1-9]|1[0-2])))$/i.exec(requested);
+  const nextPage = detail ? 'loyers' : Object.hasOwn(pages, requested) ? requested : 'accueil';
+  if (nextPage !== page) {
+    query = '';
+    selectedStatus = '';
+  }
+  page = nextPage;
+  rentDetailId = detail?.[1] || '';
+  if (detail) selectedMonth = detail[2];
   render();
   document.querySelector('#nav [aria-current="page"]')?.scrollIntoView({block:'nearest', inline:'nearest'});
   main.focus({preventScroll:true});
@@ -467,19 +475,33 @@ function paymentForm(id) {
   });
 }
 
-function details(id) {
+function rentDetails(id) {
   const item = periodItem(id);
-  if (!item) return;
+  const back = '<p class="detail-back"><a href="#loyers">← Retour aux loyers</a></p>';
+  if (!item) return back + header('Échéance introuvable', 'Ce bail ne couvre pas ce mois ou a été supprimé.');
   const issued = state.receipts.some(r => r.lease === item.lease.id && r.month === item.month);
-  const records = [...item.payments].sort((a,b) => a.date.localeCompare(b.date));
-  const list = records.length ? '<ul class="history">' + records.map(p => '<li><div><strong>' + money(p.amount) +
-    '</strong> · ' + esc(p.method) + small(dateLabel(p.date) + (p.note ? ' · ' + p.note : '')) + '</div>' +
-    (issued ? '' : button('Annuler le paiement','cancel-payment',p.id)) + '</li>').join('') + '</ul>' : '<p class="muted">Aucun paiement enregistré.</p>';
-  dialog('Détail de l’échéance', '<p class="notice">' + esc(monthLabel(item.month)) + ' · ' +
-    esc(byId('tenants',item.lease.tenant).name) + '</p><p>Loyer <strong>' + money(item.rent) + '</strong> · Charges <strong>' +
-    money(item.charges) + '</strong></p><p>Reste à encaisser <strong>' + money(item.expected - item.paid) + '</strong></p>' +
-    '<div class="actions">' + (issued ? button('Voir la quittance','receipt',id,'secondary') : button('Ajuster les montants','adjust',id,'secondary')) +
-    (item.paid < item.expected ? button('Encaisser','payment',id,'primary') : '') + '</div><h3>Historique des paiements</h3>' + list);
+  const tenant = byId('tenants',item.lease.tenant).name;
+  const property = byId('properties',item.lease.property).name;
+  const balance = item.expected - item.paid;
+  const actions = (balance > 0 ? button('Encaisser','payment',id,'primary') : '') +
+    (!issued ? button('Ajuster les montants','adjust',id,'secondary') : '') +
+    (item.status === 'paid' && item.expected > 0 ?
+      button(issued ? 'Voir la quittance' : 'Émettre la quittance','receipt',id,issued ? 'secondary' : 'primary') : '');
+  const figures = [['Montant attendu',item.expected],['Total encaissé',item.paid],['Reste à encaisser',balance]];
+  const historyColumns = ['Montant','Date','Mode','Référence ou note',...(issued ? [] : ['Actions'])];
+  const historyRows = [...item.payments].sort((a,b) => b.date.localeCompare(a.date)).map(p => [
+    '<strong class="num">' + money(p.amount) + '</strong>', dateLabel(p.date), esc(p.method), esc(p.note || '—'),
+    ...(issued ? [] : [button('Annuler le paiement','cancel-payment',p.id)])
+  ]);
+  return back + header('Détail de l’échéance', tenant + ' · ' + property, actions) +
+    '<div class="bar">' + tag(statusLabel[item.status],item.status) + '<span class="muted">' +
+    esc(monthLabel(item.month)) + ' · Échéance le ' + dateLabel(item.due) + '</span></div>' +
+    '<section class="stats detail-stats" aria-label="Montants de l’échéance">' + figures.map(([label,amount]) =>
+      '<article class="stat"><span>' + label + '</span><strong>' + money(amount) + '</strong></article>').join('') + '</section>' +
+    '<p class="detail-breakdown"><span>Loyer <strong>' + money(item.rent) + '</strong></span><span>Charges <strong>' +
+    money(item.charges) + '</strong></span></p>' +
+    '<section class="panel"><div class="panel-head"><h2>Historique des paiements</h2></div>' +
+    table(historyColumns,historyRows,'Aucun paiement enregistré') + '</section>';
 }
 
 function cancelPayment(id) {
@@ -635,7 +657,6 @@ const actions = {
   edit:id => editItem(...id.split('/')),
   delete:id => deleteItem(...id.split('/')),
   payment:paymentForm,
-  detail:details,
   adjust:adjustmentForm,
   'cancel-payment':cancelPayment,
   receipt:receiptAction,

@@ -6,3 +6,14 @@ dialog{width:min(570px,calc(100% - 22px));max-height:calc(100% - 24px);border:1p
 @media print{@page{margin:18mm}body{background:white}.shell,dialog,#toast{display:none!important}#print-area{display:block}.receipt{max-width:165mm;margin:auto}.receipt .sign{margin-top:30px}}
 
 .agency-logo{width:37px;height:37px;border-radius:11px;flex:none}.receipt-logo{display:block;width:185px;height:auto;margin-bottom:16px}@media(max-width:750px){.agency-logo{width:29px;height:29px;border-radius:8px}}
+
+.detail-back{margin:0 0 16px;font-size:14px;font-weight:650}
+.row-link{display:inline-block;border-radius:10px;text-decoration:none;font-weight:650}
+.detail-stats{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px}
+.detail-breakdown{display:flex;flex-wrap:wrap;gap:8px 20px;margin:0 0 20px;color:var(--muted)}
+.detail-breakdown strong{color:#20332b}
+@media(max-width:520px){
+  .detail-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .detail-stats .stat:last-child{grid-column:1/-1}
+  .row-link{display:inline-flex;min-height:38px;align-items:center}
+}
