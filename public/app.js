@@ -4,8 +4,9 @@ const main = document.querySelector('#main');
 const modal = document.querySelector('#modal');
 const toast = document.querySelector('#toast');
 const printArea = document.querySelector('#print-area');
-const localMode = location.protocol === 'file:';
-const localKey = 'regie-mvp-v1';
+const hostedDemo = location.protocol !== 'file:' && new URLSearchParams(location.search).get('demo') === '1';
+const localMode = location.protocol === 'file:' || hostedDemo;
+const localKey = hostedDemo ? 'regie-demo-vercel-v1' : 'regie-mvp-v1';
 const pages = {
   accueil: ['Vue d’ensemble', '◫'], biens: ['Biens', '⌂'], bailleurs: ['Bailleurs', '♙'],
   locataires: ['Locataires', '♙'], baux: ['Baux', '▤'], loyers: ['Loyers', '◉'],
@@ -77,6 +78,10 @@ async function refresh() {
     if (raw) {
       const data = JSON.parse(raw);
       validateState(data.state);
+      apply(data);
+    } else if (hostedDemo) {
+      const data = {state:demoData(),revision:1};
+      localStorage.setItem(localKey,JSON.stringify(data));
       apply(data);
     }
     return;
@@ -313,7 +318,8 @@ function render() {
     '<a href="#' + key + '"' + (page === key ? ' aria-current="page"' : '') + '><span class="nav-icon" aria-hidden="true">' + icon + '</span>' + label + '</a>').join('');
   document.querySelector('#sidebar-agency').textContent = state.settings.agency;
   const view = {accueil:dashboard, loyers:rents, quittances:receipts, reglages:preferences};
-  main.innerHTML = pageCollection[page] ? listPage(pageCollection[page]) : view[page]();
+  const banner = hostedDemo ? '<p class="notice">Version de test · Les modifications sont enregistrées dans ce navigateur. <a href="./">Accès à l’espace de l’agence</a></p>' : '';
+  main.innerHTML = banner + (pageCollection[page] ? listPage(pageCollection[page]) : view[page]());
   document.title = pages[page][0] + ' — Régie';
 }
 
@@ -511,7 +517,8 @@ function receiptBounds(lease, month) {
 
 function receiptHtml(r) {
   const logo = r.agency === 'Holding Group' ? '<img class="receipt-logo" src="logo-holding-group.png" alt="">' : '';
-  return '<article class="receipt">' + logo + '<p class="ref">' + esc(r.reference) + '</p><h1>Quittance de loyer</h1><p><strong>' +
+  const demoLabel = hostedDemo || state.settings.demo ? '<p class="ref"><strong>DOCUMENT DE DÉMONSTRATION</strong></p>' : '';
+  return '<article class="receipt">' + logo + demoLabel + '<p class="ref">' + esc(r.reference) + '</p><h1>Quittance de loyer</h1><p><strong>' +
     esc(r.agency) + '</strong>' + (r.agencyAddress ? '<br>' + esc(r.agencyAddress) : '') + (r.contact ? '<br>' + esc(r.contact) : '') +
     '</p><p><strong>Bailleur</strong><br>' + esc(r.ownerName) + '</p><p><strong>Locataire</strong><br>' + esc(r.tenantName) +
     '</p><p><strong>Logement</strong><br>' + esc(r.propertyName) + '<br>' + esc(r.propertyAddress) +
@@ -550,7 +557,7 @@ function receiptAction(id) {
 
 function demoData() {
   const data = initial();
-  data.settings = {...data.settings, agency:'Agence Les Jardins', address:'12 rue des Jardins', demo:true};
+  data.settings = {...data.settings, agency:hostedDemo ? 'Holding Group' : 'Agence Les Jardins', address:'12 rue des Jardins', demo:true};
   const owners = [['o1','Claire Martin'],['o2','Karim Ndiaye']];
   data.owners = owners.map(([id,name]) => ({id,name,email:'',phone:''}));
   data.properties = [
@@ -606,7 +613,8 @@ function authView(setup, setupAllowed = true, setupKeyRequired = false) {
       input('password','Mot de passe','',{type:'password',full:true,attrs:setup ? 'minlength="12" maxlength="128" autocomplete="new-password"' : 'maxlength="128" autocomplete="current-password"',
         hint:setup ? 'Choisissez un mot de passe d’au moins 12 caractères.' : ''}) +
       (setupKeyRequired ? input('setupKey','Code d’activation','',{type:'password',full:true,attrs:'maxlength="200" autocomplete="off"'}) : '') +
-      '</div><p class="error" role="alert"></p><button class="primary">' + (setup ? 'Créer le compte' : 'Se connecter') + '</button></form>') + '</section>';
+      '</div><p class="error" role="alert"></p><button class="primary">' + (setup ? 'Créer le compte' : 'Se connecter') + '</button></form>') +
+    '<p><a href="?demo=1">Ouvrir la démo avec des données fictives</a></p></section>';
 }
 
 async function start() {
@@ -617,7 +625,7 @@ async function start() {
   } catch (error) {
     if (error.status === 401) authView(error.payload.setup, error.payload.setupAllowed,error.payload.setupKeyRequired);
     else if (error.status === 503) main.innerHTML = header('Configuration nécessaire',error.message) +
-      '<div class="actions">' + button('Réessayer','retry','','primary') + '</div>';
+      '<div class="actions">' + button('Réessayer','retry','','primary') + ' <a class="secondary control" href="?demo=1">Ouvrir la démo</a></div>';
     else main.innerHTML = header('Accès indisponible', 'Vérifiez le stockage du navigateur ou relancez le serveur Régie.') +
       '<div class="actions">' + button('Réessayer','retry','','primary') + '</div>';
   }
